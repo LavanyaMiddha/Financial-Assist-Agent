@@ -40,9 +40,15 @@ class ColumnTypeInference(BaseModel):
         )
     )
 
+    nullable: bool = True
+    is_unique: bool = False
 
 class DatasetSchema(BaseModel):
     columns: list[ColumnTypeInference]
+    primary_key: list[str] = Field(
+        default_factory=list,
+        description="List of columns forming the primary key (supports composite keys)"
+    )
 
 class CSVParser:
 
@@ -63,6 +69,11 @@ class CSVParser:
         - integer
         - float
         - datetime
+        
+        Also infer
+        - nullable: whether column can contain missing values
+        - is_unique: whether values appear unique across rows
+        - is_primary_key: true only if it uniquely identifies rows
 
         Rules:
 
@@ -83,6 +94,23 @@ class CSVParser:
         - metadata catalogs
         - semantic search
 
+        PRIMARY KEY RULES:
+
+            - Primary key is a LIST of columns
+            - It may contain 1 or more columns (composite key allowed)
+            - If multiple columns together uniquely identify rows, include ALL of them
+            - If no valid key exists, return empty list []
+
+            Examples:
+
+            Single column PK:
+            ["customer_id"]
+
+            Composite PK:
+            ["order_id", "product_id"]
+
+            No PK:
+            []
         Return only valid structured output.
         """
 
@@ -143,6 +171,9 @@ class CSVParser:
             "row_count": int(len(series)),
             "null_count": int(series.isna().sum()),
             "unique_count": int(series.nunique(dropna=True)),
+            "null_percentage": float(series.isna().mean()),
+            "unique_percentage": float(series.nunique(dropna=True) / len(series)),
+            "is_high_cardinality": series.nunique(dropna=True) / len(series) > 0.9,
         }
 
     def infer_schema(self) -> DatasetSchema:
@@ -179,13 +210,14 @@ class CSVParser:
         schema = self.infer_schema()
 
         return {
-            column.column_name: {
-                "datatype": column.datatype.value,
-                "datetime_format": column.datetime_format,
-                "definition": column.definition,
-            }
-            for column in schema.columns
-        }
+            col.column_name: {
+                "datatype": col.datatype.value,
+                "datetime_format": col.datetime_format,
+                "definition": col.definition,
+                "nullable": col.nullable,
+                "unique": col.is_unique,
+            } for col in schema.columns
+        }, schema.primary_key
     
 if __name__ == "__main__":
     parser = CSVParser(Path("C:/Financial-Assist-Agent/data/financial_100_rows.csv"))   
